@@ -1,0 +1,192 @@
+/**
+ * @license
+ * Copyright 2024 Google LLC
+ * Student Attendance System (Improved Version)
+ */
+
+/* ================= CONFIG ================= */
+const SPREADSHEET_ID = '13iw3KbfsDm6NPUaBB9lSudWEeVBZZdPEFMr_NQDt89s';
+
+const STUDENT_SHEET_NAME = 'Students';
+const ATTENDANCE_SHEET_NAME = 'Attendance';
+
+const STUDENT_HEADERS = ['StudentID', 'Name', 'Class', 'ImageDataBase64'];
+const ATTENDANCE_HEADERS = ['StudentID', 'Name', 'Class', 'Timestamp', 'Location', 'Status'];
+
+/* ================= GLOBAL ================= */
+let spreadsheet, studentSheet, attendanceSheet;
+
+/* ================= ENTRY ================= */
+function doPost(e) {
+  try {
+    initializeApp();
+
+    const payload = JSON.parse(e.postData.contents || '{}');
+    const { action, data } = payload;
+
+    switch (action) {
+      case 'getStudents': return handleGetStudents();
+      case 'addStudent': return handleAddStudent(data);
+      case 'updateStudent': return handleUpdateStudent(data);
+      case 'deleteStudent': return handleDeleteStudent(data);
+      case 'recordAttendance': return handleRecordAttendance(data);
+      case 'recordAttendanceBulk': return handleRecordAttendanceBulk(data);
+      case 'getAttendance': return handleGetAttendance();
+      default:
+        return json({ success: false, error: 'Unknown action' });
+    }
+
+  } catch (err) {
+    Logger.log(err.stack);
+    return json({ success: false, error: err.message });
+  }
+}
+
+/* ================= STUDENT ================= */
+function handleGetStudents() {
+  const rows = studentSheet.getDataRange().getValues();
+  rows.shift();
+
+  const students = rows.map(r => ({
+    studentId: r[0],
+    name: r[1],
+    class: r[2],
+    imageData: r[3]
+  }));
+
+  return json({ success: true, data: students });
+}
+
+function handleAddStudent(data) {
+  validate(data, ['id', 'name', 'class']);
+
+  if (findStudentRow(data.id)) {
+    return json({ success: false, error: 'StudentID already exists' });
+  }
+
+  studentSheet.appendRow([
+    data.id,
+    data.name,
+    data.class,
+    data.imageData || ''
+  ]);
+
+  return json({ success: true, message: 'Student added' });
+}
+
+function handleUpdateStudent(data) {
+  validate(data, ['id', 'name', 'class']);
+
+  const row = findStudentRow(data.id);
+  if (!row) return json({ success: false, error: 'Student not found' });
+
+  studentSheet.getRange(row, 1, 1, 4).setValues([[
+    data.id,
+    data.name,
+    data.class,
+    data.imageData || studentSheet.getRange(row, 4).getValue()
+  ]]);
+
+  return json({ success: true, message: 'Student updated' });
+}
+
+function handleDeleteStudent(data) {
+  validate(data, ['id']);
+
+  const row = findStudentRow(data.id);
+  if (!row) return json({ success: false, error: 'Student not found' });
+
+  studentSheet.deleteRow(row);
+  return json({ success: true, message: 'Student deleted' });
+}
+
+/* ================= ATTENDANCE ================= */
+function handleRecordAttendance(data) {
+  validate(data, ['id', 'name', 'class']);
+
+  attendanceSheet.appendRow([
+    data.id,
+    data.name,
+    data.class,
+    new Date(),
+    data.location || '',
+    data.status || 'มาเรียน'
+  ]);
+
+  return json({ success: true, message: 'Attendance recorded' });
+}
+
+function handleRecordAttendanceBulk(records) {
+  if (!Array.isArray(records) || records.length === 0) {
+    return json({ success: true, message: 'No records' });
+  }
+
+  const rows = records.map(r => [
+    r.id,
+    r.name,
+    r.class,
+    new Date(),
+    r.location || '',
+    r.status || 'มาเรียน'
+  ]);
+
+  attendanceSheet.getRange(
+    attendanceSheet.getLastRow() + 1,
+    1,
+    rows.length,
+    rows[0].length
+  ).setValues(rows);
+
+  return json({ success: true, message: 'Bulk attendance saved' });
+}
+
+function handleGetAttendance() {
+  const rows = attendanceSheet.getDataRange().getValues();
+  rows.shift();
+
+  const records = rows.map(r => ({
+    studentId: r[0],
+    name: r[1],
+    class: r[2],
+    timestamp: r[3],
+    location: r[4],
+    status: r[5]
+  }));
+
+  return json({ success: true, data: records });
+}
+
+/* ================= HELPERS ================= */
+function initializeApp() {
+  spreadsheet = SpreadsheetApp.openById(SPREADSHEET_ID);
+  studentSheet = setupSheet(STUDENT_SHEET_NAME, STUDENT_HEADERS);
+  attendanceSheet = setupSheet(ATTENDANCE_SHEET_NAME, ATTENDANCE_HEADERS);
+}
+
+function setupSheet(name, headers) {
+  let sheet = spreadsheet.getSheetByName(name);
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(name);
+    sheet.appendRow(headers);
+  }
+  return sheet;
+}
+
+function findStudentRow(studentId) {
+  const ids = studentSheet.getRange(2, 1, studentSheet.getLastRow()).getValues();
+  for (let i = 0; i < ids.length; i++) {
+    if (ids[i][0] == studentId) return i + 2;
+  }
+  return null;
+}
+
+function validate(obj, fields) {
+  fields.forEach(f => {
+    if (!obj || !obj[f]) throw new Error(`Missing field: ${f}`);
+  });
+}
+
+function json(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
